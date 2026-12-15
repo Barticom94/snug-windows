@@ -2059,6 +2059,7 @@ dependencies = [
  "serde_json",
  "tao",
  "ureq",
+ "url",
  "webview2-com",
  "windows",
  "winresource",
