@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Snug HUD harness</title>
+<!-- A stand-in for a hostile embed page: the HUD has to show over all of this. Open over file:// or any local server;
+     states by URL hash (#cover #caption #notabs #buffering #drawer #long #scroll) or the keys 1 to 7. -->
+<script>
+  // hud.rs supplies base64 fonts; here the files beside the repo (E:\Streamed TV is ../../Streamed TV from E:\Snug-wt\hud\hud
+  // through the junction, and from E:\Snug Windows\hud).
+  const __snugFonts = { sans: 'url("../../Streamed TV/assets/tv/fonts/SofiaSans.ttf")',
+                        cond: 'url("../../Streamed TV/assets/tv/fonts/SofiaSansExtraCondensed.ttf")' };
+</script>
+<script src="hud.js"></script>
+<style>
+  /* What the embeds do: their poll hides iframes and overlays with !important and pins the video on top. */
+  iframe, snug-hud, [popover], div.overlay { display: none !important; }
+  * { z-index: 2147483646 !important; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: Arial, sans-serif; }
+  #video { position: fixed; inset: 0; z-index: 2147483647 !important;
+    background:
+      repeating-linear-gradient(90deg, #2f6a2a 0 6vw, #2a5f26 6vw 12vw); }   /* a mown pitch */
+  #video::after { content: ""; position: absolute; left: 50%; top: 18%; bottom: -10%; border-left: .25vw solid rgba(255,255,255,.35); }
+  #bug { position: absolute; top: 3vw; left: 3vw; padding: .5vw 1vw; background: #111; color: #fff; font: bold 1.4vw Arial; }
+  #ad { position: fixed; right: 2vw; top: 2vw; z-index: 2147483647 !important; background: #ffde00; color: #000;
+    font: bold 1.2vw Arial; padding: 1vw 1.5vw; }
+  #keys { position: fixed; left: 0; top: 50%; z-index: 2147483647 !important; display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; }
+  #keys button { font: 14px Arial; min-height: 44px; padding: 0 12px; }
+</style>
+</head>
+<body>
+<div id="video"><div id="bug">LEE 1 - 0 IPS 63:12</div></div>
+<div id="ad">You won! Claim now</div>
+<iframe src="about:blank" title="ad"></iframe>
+<div id="keys"></div>
+<script>
+  const ROOM = ['#4a1a28', '#1e1626'];
+  // Leeds white and Ipswich blue, shaded as stats::shade does (75% toward Ink, then until luminance <= 0.06).
+  const LEEDS_ROOM = ['#3a3f4f', '#0f254c'], LEEDS_TABS = ['#ffffff', '#0044a9'];
+  const head = 'Leeds United v Ipswich Town';
+  const row = (label, numbers, tag = '', bad = false) => ({ label, numbers, tag, bad });
+  const five = [
+    row('Sky Sports Main Event', '1080p, 50 fps, 6.2 Mb/s, 1,234 watching', 'Playing'),
+    row('Sky Sports Football', '720p, 50 fps, 4.1 Mb/s, 856 watching'),
+    row('NOWTV', '', "Didn't start", true),
+    row('Feed 2', '720p, 30 fps, 2.8 Mb/s', 'Same feed as stream 1'),
+    row('TNT Sports 1', '', 'Measuring…'),
+  ];
+  const channels = ['Sky Sports Main Event', 'Sky Sports Football', 'Sky Sports Premier League', 'NOWTV', 'TNT Sports 1',
+    'Feed 1', 'Feed 2', 'Feed 3', 'beIN Sports 1', 'DAZN 1', 'Viaplay Sports 1', 'ESPN', 'SuperSport Football', 'Sport TV 1'];
+  const fourteen = channels.map((c, i) => i === 3 ? row(c, '', "Didn't start", true)
+    : i > 10 ? row(c, '', 'Waiting to measure') : row(c, `${[1080, 720, 1080, 540][i % 4]}p, ${i % 3 ? 50 : 30} fps, ${(6.4 - i * .4).toFixed(1)} Mb/s`, i === 7 ? 'Same feed as stream 2' : ''));
+  const S = {
+    cover: { cover: true, room: LEEDS_ROOM, tabs: LEEDS_TABS, caption: { head, body: 'Finding the best stream… 3 of 7' }, drawer: null },
+    caption: { cover: false, room: LEEDS_ROOM, tabs: LEEDS_TABS, caption: { head, body: 'Stream 1 of 5' }, drawer: null },
+    notabs: { cover: true, room: ROOM, tabs: null, caption: { head: 'Sky Sports Main Event', body: 'Stream 2 of 4\nStarting…' }, drawer: null },
+    buffering: { cover: false, room: LEEDS_ROOM, tabs: LEEDS_TABS, caption: { head, body: 'Stream 1 of 5\nBuffering. Press OK to switch to stream 2.' }, drawer: null },
+    drawer: { cover: false, room: LEEDS_ROOM, tabs: LEEDS_TABS, caption: null, drawer: { rows: five, playing: 0, sel: 1 } },
+    long: { cover: false, room: LEEDS_ROOM, tabs: LEEDS_TABS, caption: { head: 'Wolverhampton Wanderers v Brighton and Hove Albion, Premier League, Matchday 17, live from Molineux', body: 'Stream 3 of 12\nTrying its backup.' }, drawer: null },
+    scroll: { cover: false, room: LEEDS_ROOM, tabs: LEEDS_TABS, caption: null, drawer: { rows: fourteen, playing: 2, sel: 12 } },
+  };
+  const names = Object.keys(S);
+  let cur = S[location.hash.slice(1)] || S.cover;
+  // The host renders every second with the same state: nothing may restart.
+  const draw = () => window.__snugHud && __snugHud.render(cur);
+  draw();
+  setInterval(draw, 1000);
+  const go = n => { if (S[n]) { cur = S[n]; history.replaceState(null, '', '#' + n); draw(); } };
+  addEventListener('hashchange', () => go(location.hash.slice(1)));
+  addEventListener('keydown', e => {
+    if (e.key >= '1' && e.key <= String(names.length)) go(names[e.key - 1]);
+    const d = cur.drawer;   // Up/Down move the drawer's selection, as the remote does
+    if (d && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      cur = { ...cur, drawer: { ...d, sel: Math.max(0, Math.min(d.rows.length - 1, d.sel + (e.key === 'ArrowDown' ? 1 : -1))) } };
+      draw();
+    }
+    if (e.key === 'Escape') { cur = { ...cur, drawer: null, caption: null }; draw(); }
+  });
+  for (const [i, n] of names.entries()) {
+    const b = document.createElement('button');
+    b.textContent = `${i + 1} ${n}`;
+    b.onclick = () => go(n);
+    document.getElementById('keys').append(b);
+  }
+  // The embeds' poll at its worst: it removes and hides what it finds, and hides the HUD again.
+  setTimeout(() => { document.querySelector('snug-hud')?.remove(); }, 1500);
+  setTimeout(() => { document.querySelector('snug-hud')?.hidePopover(); }, 2500);
+</script>
+</body>
+</html>
