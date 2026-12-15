@@ -1,0 +1,15 @@
+[package]
+name = "snug"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gilrs = "0.11.2"
+include_dir = "0.7.4"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tao = "0.38.0"
+ureq = "3.6.0"
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Power", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell"] }
+wry = "0.58.2"
