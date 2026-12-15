@@ -65,7 +65,43 @@ struct App {
     was_open: bool,
 }
 
+/// One Snug per data folder: a second launch brings the running one to the front and leaves. Two copies can't share
+/// the WebView2 data folder (the second one's webview fails to start), and on a TV there's only ever one app open.
+/// Keyed by the data folder, so a test run with its own LOCALAPPDATA is a separate instance.
+fn already_running() -> bool {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    use windows::core::{HSTRING, w};
+    let key = crate::data_dir().to_string_lossy().to_lowercase().bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    let name = HSTRING::from(format!("Local\\Snug-{key:016x}"));
+    // The handle stays open for the process's life: that's what marks this copy as the running one.
+    let mine = unsafe { CreateMutexW(None, false, &name) };
+    if mine.is_err() || unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+        return false;
+    }
+    if let Ok(h) = unsafe { FindWindowW(None, w!("Snug")) } {
+        unsafe {
+            let _ = ShowWindow(h, SW_RESTORE);
+            let _ = SetForegroundWindow(h);
+        }
+    }
+    true
+}
+
+/// A windows-subsystem app has no console: a failure to start is said in a box, not a silent exit.
+fn fatal(msg: &str) -> ! {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+    use windows::core::{HSTRING, w};
+    log(msg);
+    unsafe { MessageBoxW(None, &HSTRING::from(msg), w!("Snug"), MB_ICONERROR) };
+    std::process::exit(1);
+}
+
 pub fn run() {
+    if already_running() {
+        return;
+    }
     let args: Vec<String> = std::env::args().collect();
     let flag = |f: &str| args.iter().any(|a| a == f);
     let (mute, windowed, debug) = (flag("--mute"), flag("--windowed"), flag("--debug"));
@@ -120,7 +156,7 @@ pub fn run() {
         .with_devtools(debug)
         .with_browser_accelerator_keys(debug) // no F5, Ctrl+P, Alt+Left on a TV; F12 stays for --debug
         .build(&window)
-        .expect("UI webview");
+        .unwrap_or_else(|e| fatal(&format!("Snug couldn't start its web view (Microsoft Edge WebView2): {e}")));
     *ua.write().unwrap() = user_agent(&ui);
     let _ = ui.focus();
 
