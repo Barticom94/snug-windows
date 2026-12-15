@@ -13,7 +13,7 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::IconExtWindows;
 use tao::window::{Fullscreen, Icon, Window, WindowBuilder};
 use wry::http::{Request, Response};
-use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{NewWindowResponse, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 const BASE: &str = "https://snug.localhost/";
 const INK: (u8, u8, u8, u8) = (0x14, 0x1B, 0x2D, 255);
@@ -81,13 +81,14 @@ pub fn run() {
     // The proxy sends the UI webview's own user agent (Android's uiAgent); known once the webview exists, needed
     // only after the page has loaded.
     let ua = Arc::new(RwLock::new(String::new()));
-    // ponytail: integrator: web.rs's Player/Spare views must share this environment (same data folder and the same
-    // browser args, or WebView2 refuses the second one). Simplest: build them with_environment(ui.environment()).
-    let mut ctx = WebContext::new(Some(crate::data_dir().join("web")));
     let proxy = event_loop.create_proxy();
+    // WebCtx first: it owns the main environment (data folder, browser args, --debug's CDP port), and the UI built
+    // after it stacks above the 1x1 hidden views and below the Player.
+    let ctx = WebCtx::new(proxy.clone(), mute);
     let ipc = proxy.clone();
     let ua2 = ua.clone();
-    let mut b = WebViewBuilder::new_with_web_context(&mut ctx)
+    let ui = WebViewBuilder::new()
+        .with_environment(ctx.main_env())
         .with_url(format!("{BASE}tv/index.html"))
         .with_background_color(INK)
         .with_initialization_script(SHIM)
@@ -114,18 +115,13 @@ pub fn run() {
         .with_navigation_handler(|url| url.starts_with(BASE))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_devtools(debug)
-        .with_browser_accelerator_keys(debug); // no F5, Ctrl+P, Alt+Left on a TV; F12 stays for --debug
-    if debug {
-        // wry's own defaults (when no args are given) plus CDP for checks.
-        b = b.with_additional_browser_args(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port=9333",
-        );
-    }
-    let ui = b.build(&window).expect("UI webview");
+        .with_browser_accelerator_keys(debug) // no F5, Ctrl+P, Alt+Left on a TV; F12 stays for --debug
+        .build(&window)
+        .expect("UI webview");
     *ua.write().unwrap() = user_agent(&ui);
     let _ = ui.focus();
 
-    let mut player = Player::new(WebCtx::new(proxy.clone(), mute), crate::stats::Stats::load(crate::data_dir().join("stats.json")), mute);
+    let mut player = Player::new(ctx, crate::stats::Stats::load(crate::data_dir().join("stats.json")), mute);
     if flag("--clearstats") {
         player.clear_stats();
     }
@@ -150,7 +146,6 @@ pub fn run() {
     };
     let mut next_tick = Instant::now();
     event_loop.run(move |event, _, flow| {
-        let _ = &ctx; // the WebContext lives as long as the UI webview
         match event {
             Event::UserEvent(UserEvent::Ipc(m)) => app.ipc(&m),
             Event::UserEvent(UserEvent::View(ViewEvent::Focused(_))) => {
