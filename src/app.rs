@@ -37,6 +37,9 @@ const SHIM: &str = r#"(() => {
     post({ key: e.key, down: e.type === 'keydown', repeat: e.repeat });
   };
   addEventListener('keydown', on, true);
+  // The mouse's back button is Back (the forward one does nothing), as Esc is.
+  addEventListener('mouseup', e => { if (e.button === 3) { post({ key: 'Escape', down: true, repeat: false }); post({ key: 'Escape', down: false, repeat: false }); } }, true);
+  addEventListener('mousedown', e => { if (e.button === 3 || e.button === 4) e.preventDefault(); }, true);
   addEventListener('keyup', on, true);
 })();"#;
 
@@ -151,6 +154,7 @@ pub fn run() {
             Event::UserEvent(UserEvent::View(ViewEvent::Focused(_))) => {
                 let _ = app.ui.focus(); // embed views hand focus back: the UI keeps the keyboard
             }
+            Event::UserEvent(UserEvent::View(ViewEvent::Mouse { msg, .. })) => app.mouse(&msg),
             Event::UserEvent(UserEvent::View(ev)) => app.player.on_view(&app.window, ev),
             // gilrs sees the pads whatever has the foreground; on Android only the app in front got the remote's keys.
             Event::UserEvent(UserEvent::Pad { down, .. }) if down && !app.foreground() => {}
@@ -210,6 +214,27 @@ impl App {
         fg.0 as isize == self.window.hwnd()
     }
 
+    fn toggle_fullscreen(&self) {
+        let full = self.window.fullscreen().is_some();
+        // tao keeps a decorated window's frame insets in borderless fullscreen (the page came up 16x39 px short), so
+        // the frame goes while fullscreen.
+        self.window.set_decorations(full);
+        self.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
+    }
+
+    /// The mouse over the player page (web::NO_POINTER). A double click is fullscreen and the back button is Back, as
+    /// in any Windows player; the rest is the player's.
+    fn mouse(&mut self, m: &str) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(m) else { return };
+        match v["m"].as_str().unwrap_or("") {
+            "dbl" => self.toggle_fullscreen(),
+            "back" => {
+                self.player.key(&self.window, Key::Back, false);
+            }
+            k => self.player.mouse(&self.window, k, v["row"].as_i64().unwrap_or(-1), v["dy"].as_f64().unwrap_or(0.0)),
+        }
+    }
+
     fn ipc(&mut self, m: &str) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(m) else { return };
         let s = |i: usize| v["play"][i].as_str().unwrap_or("").to_string();
@@ -228,11 +253,7 @@ impl App {
             let (down, repeat) = (v["down"].as_bool().unwrap_or(false), v["repeat"].as_bool().unwrap_or(false));
             if name == "F11" {
                 if down && !repeat {
-                    let full = self.window.fullscreen().is_some();
-                    // tao keeps a decorated window's frame insets in borderless fullscreen (the page came up 16x39 px
-                    // short), so the frame goes while fullscreen.
-                    self.window.set_decorations(full);
-                    self.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
+                    self.toggle_fullscreen();
                 }
                 return;
             }

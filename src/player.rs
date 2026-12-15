@@ -46,6 +46,9 @@ const POLL: &str = concat!(
     "if(v||j){if(!window.__stv){window.__stv=1;const s=document.createElement('style');",
     // DamiTV's player keeps its black tap-to-play overlay over a video we've already started
     "s.textContent='iframe,.media-control,.jw-controls,.big-play-overlay,#unmuteBtn,#controls{display:none!important}",
+    // Windows, 15 Dec: CDN Live TV's OPlayer shows its control bar (with the site's name) on pause, under hashed class
+    // names; inside the pinned box, anything that isn't the video or holds it is the player's own chrome.
+    "[data-stv] :not(video):not(:has(video)){display:none!important}",
     "[data-stv]{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;background:#000!important}';",
     "document.head.appendChild(s)}",
     "if(v){const b=v.closest('.jwplayer,#player,[class*=player]')||v;if(!b.hasAttribute('data-stv'))b.setAttribute('data-stv','')}",
@@ -457,7 +460,7 @@ impl Player {
                     self.close();
                 }
             }
-            ViewEvent::Focused(_) => {} // app.rs hands focus back to the UI
+            ViewEvent::Focused(_) | ViewEvent::Mouse { .. } => {} // app.rs: focus back to the UI; the mouse via mouse()
         }
         self.flush_hud();
     }
@@ -468,6 +471,47 @@ impl Player {
         let mine = self.on_key(window, k, !repeat);
         self.flush_hud();
         mine
+    }
+
+    /// Windows: the mouse over the player (web::NO_POINTER), as the remote's keys. row: the drawer row under the
+    /// pointer, -1 off the drawer, -2 on it between rows. A move shows the caption (Up's job) or, on the drawer,
+    /// highlights the row under it; a click is OK (on a drawer row: that row; off the open drawer: closes it); a right
+    /// click opens or closes the drawer; the wheel opens it and then moves its highlight.
+    pub fn mouse(&mut self, win: &Window, kind: &str, row: i64, dy: f64) {
+        if self.slots.is_some() || self.player.is_none() {
+            return; // the scan: only Back, which comes as a key
+        }
+        let on_row = (row >= 0 && (row as usize) < self.rows.len()).then_some(row as usize);
+        match kind {
+            "move" if self.drawer_open => {
+                if let Some(r) = on_row.filter(|&r| r != self.sel) {
+                    self.sel = r;
+                    self.render_drawer();
+                }
+            }
+            "move" => {
+                self.on_key(win, Key::Up, true);
+            }
+            "click" if self.drawer_open => match on_row {
+                Some(r) => {
+                    self.sel = r;
+                    self.on_key(win, Key::Ok, true);
+                }
+                None if row == -1 => self.close_drawer(),
+                None => {}
+            },
+            "click" => {
+                self.on_key(win, Key::Ok, true);
+            }
+            "menu" if self.drawer_open => self.close_drawer(),
+            "menu" => self.open_drawer(),
+            "wheel" if self.drawer_open => {
+                self.on_key(win, if dy > 0.0 { Key::Down } else { Key::Up }, false);
+            }
+            "wheel" => self.open_drawer(),
+            _ => {}
+        }
+        self.flush_hud();
     }
 
     /// True from openPlayer until closePlayer (the scan included).

@@ -73,6 +73,8 @@ pub enum ViewEvent {
     /// The answer to eval(js, tag): the script's result, JSON-decoded when it was a JS string (Android's unquote), else
     /// the raw JSON text ("null" for undefined).
     Eval { id: ViewId, tag: u64, result: String },
+    /// Windows: the mouse over a Player page (NO_POINTER's JSON: {m: move|click|dbl|menu|wheel|back, row, dy}).
+    Mouse { id: ViewId, msg: String },
     /// The view took keyboard focus; hand it back to the UI.
     Focused(ViewId),
 }
@@ -85,6 +87,30 @@ pub const HOLD: &str = "window.__stvHold=1;(()=>{const p=HTMLMediaElement.protot
 
 /// wry's own default switches (it drops them when given an environment) plus our autoplay rule.
 const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+/// Windows only. A mouse resting on the window wakes the embed's own control bar (CDN Live TV's names its site,
+/// 15 Dec) and its tooltips, so the page never gets the pointer: every pointer event stops at the window in the
+/// capture phase, ahead of the page's own listeners. (CSS pointer-events can't do it: POLL's ad-link check needs
+/// elementFromPoint's hit test.) The mouse is ours instead: moves, clicks, right clicks, the wheel and the back
+/// button go to the host as ViewEvent::Mouse, with the drawer row under the pointer (hud.js hit), and player.rs
+/// turns them into the remote's keys. The cursor shows while the mouse moves and hides after 3 s, as video players do.
+/// Moves and the back button are read from pointer events: cancelling pointerdown suppresses the mouse events after
+/// it. A single click waits 250 ms off the drawer, so a double click (fullscreen) doesn't also pause.
+pub const NO_POINTER: &str = r#"(()=>{const post=m=>{try{window.ipc.postMessage(JSON.stringify(m))}catch(e){}};
+const css=document.createElement('style');css.textContent='*{cursor:none!important}';
+let hideT=0,clickT=0,moveAt=0,moveRow=-9,wheelSum=0,wheelAt=0;
+const hide=()=>{const p=document.head||document.documentElement;if(p&&!css.isConnected)p.appendChild(css)};
+const show=()=>{css.remove();clearTimeout(hideT);hideT=setTimeout(hide,3000)};
+document.addEventListener('DOMContentLoaded',hide);
+const hit=e=>window.__snugHud&&__snugHud.hit?__snugHud.hit(e.clientX,e.clientY):-1;
+const on=e=>{e.stopImmediatePropagation();if(e.cancelable)e.preventDefault();const t=e.type;
+if(t==='pointermove'){if(!e.movementX&&!e.movementY)return;show();const r=hit(e),n=Date.now();if(r!==moveRow||n-moveAt>500){moveAt=n;moveRow=r;post({m:'move',row:r})}}
+else if(t==='click'&&e.button===0){const r=hit(e);clearTimeout(clickT);clickT=setTimeout(()=>post({m:'click',row:r}),r===-1?250:0)}
+else if(t==='dblclick'&&e.button===0){if(hit(e)===-1){clearTimeout(clickT);post({m:'dbl'})}}
+else if(t==='contextmenu')post({m:'menu',row:hit(e)});
+else if(t==='wheel'){show();wheelSum+=e.deltaY;const n=Date.now();if(Math.abs(wheelSum)>=50&&n-wheelAt>=60){wheelAt=n;post({m:'wheel',dy:wheelSum});wheelSum=0}}
+else if(t==='pointerup'&&e.button===3)post({m:'back'})};
+for(const t of ['pointermove','pointerover','pointerenter','pointerdown','pointerup','mousemove','mouseover','mouseenter','mousedown','mouseup','click','dblclick','auxclick','contextmenu','wheel'])addEventListener(t,on,{capture:true,passive:false})})()"#;
 
 /// Shared by every embed view: the two environments, the match's embed hosts, the event loop, the test mute.
 pub struct WebCtx {
@@ -185,6 +211,11 @@ impl EmbedView {
         b = b.with_initialization_script(top(PDF_FIX));
         if matches!(role, Role::Player | Role::Spare) {
             b = b.with_initialization_script(top(crate::hud::script()));
+            b = b.with_initialization_script(top(NO_POINTER));
+            let proxy = ctx.proxy.clone();
+            b = b.with_ipc_handler(move |m| {
+                let _ = proxy.send_event(UserEvent::View(ViewEvent::Mouse { id, msg: m.into_body() }));
+            });
         }
         let wv = b.build_as_child(window).expect("embed webview");
         let core = wv.webview();

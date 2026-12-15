@@ -198,5 +198,15 @@
     else if (hi > y + view) drawer.scrollTo({ top: hi - view, behavior });
   }
 
-  Object.defineProperty(window, '__snugHud', { value: Object.freeze({ render }), configurable: false, writable: false });
+  // Windows: which drawer row is under the mouse (web.rs's pointer forwarder asks). -1: off the drawer, or it's shut;
+  // -2: on the drawer between rows.
+  function hit(x, y) {
+    if (!drawer.classList.contains(ON)) return -1;
+    const d = drawer.getBoundingClientRect();
+    if (x < d.left || x > d.right || y < d.top || y > d.bottom) return -1;
+    const i = rowEls.findIndex(e => { const r = e.r.getBoundingClientRect(); return y >= r.top && y <= r.bottom; });
+    return i < 0 ? -2 : i;
+  }
+
+  Object.defineProperty(window, '__snugHud', { value: Object.freeze({ render, hit }), configurable: false, writable: false });
 })();

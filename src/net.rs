@@ -80,6 +80,11 @@ pub fn proxy(query: &str, user_agent: &str) -> Reply {
         let mut req = agent.get(url.as_str()).header("User-Agent", user_agent);
         if let Some(r) = referer.as_deref().filter(|r| !r.is_empty()) {
             req = req.header("Referer", r);
+            // A Referer on the target's own origin is a page's own fetch: say so, as a browser would (DaddyLiveHD's
+            // player/tvN.json is 403 without Sec-Fetch-Site: same-origin since Dec 2026).
+            if url::Url::parse(r).is_ok_and(|r| r.origin() == url.origin()) {
+                req = req.header("Sec-Fetch-Site", "same-origin");
+            }
         }
         let mut res = match req.call() {
             Ok(r) => r,
